@@ -44,16 +44,37 @@ auto u(F x) -> F {
 
 // NOLINTEND
 
+template <std::invocable F>
+auto measure(F &&fn, int reps = 9) {
+    using clock = std::chrono::steady_clock;
+    std::vector<clock::duration> times;
+    times.reserve(reps);
+    auto result = fn();
+    for (int i = 0; i < reps; ++i) {
+        const auto start  = clock::now();
+        auto r            = fn();
+        const auto finish = clock::now();
+        times.push_back(finish - start);
+        [[maybe_unused]] static volatile double sink;
+        sink = r.back();
+    }
+    std::ranges::sort(times);
+    return std::pair{
+        std::move(result),
+        std::chrono::duration_cast<std::chrono::nanoseconds>(times[times.size() / 2])};
+}
+
 auto universalRun(const Problem<double> &problem, const UniformGrid<double> &grid) -> Run {
-    auto start = steady_clock::now();
+    const auto single_run = [&]() {
+        TSAE<double> system(problem, grid);
+        system.mu1()         = 10.0;
+        system.mu2()         = 100.0;
+        system.matrix.kappa1 = 0.0;
+        system.matrix.kappa2 = 0.0;
+        return tdma(system);
+    };
     TSAE<double> system(problem, grid);
-    system.mu1()         = 10.0;
-    system.mu2()         = 100.0;
-    system.matrix.kappa1 = 0.0;
-    system.matrix.kappa2 = 0.0;
-    auto result          = tdma(system);
-    auto finish          = steady_clock::now();
-    auto time            = finish - start;
+    auto [result, time]  = measure(single_run);
     auto node_difference = nodeDifference(grid, result, u<double>);
     auto discrepancy     = calcDiscrepancy(system, result);
     auto true_answers    = calcTrueAnswers(grid, u<double>) | std::ranges::to<vector>();
@@ -77,10 +98,10 @@ auto prepareForRun(u32 number_of_nodes) -> std::pair<Problem<double>, UniformGri
 }
 
 auto optimizedRun(const UniformGrid<double> &grid) -> Run {
-    auto start           = steady_clock::now();
-    auto result          = optimizedTdma(grid);
-    auto finish          = steady_clock::now();
-    auto time            = finish - start;
+    const auto single_run = [&]() {
+        return optimizedTdma(grid);
+    };
+    auto [result, time]  = measure(single_run);
     auto node_difference = nodeDifference(grid, result, u<double>);
     auto discrepancy     = calcDiscrepancy(result, calcA, calcB, calcC, calcPhi, 10.0, 100.0);
     auto true_answers    = calcTrueAnswers(grid, u<double>) | std::ranges::to<vector>();
